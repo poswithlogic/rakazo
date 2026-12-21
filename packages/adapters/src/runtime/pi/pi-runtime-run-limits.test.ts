@@ -35,7 +35,27 @@ async function pagingModel(options: { heedsWrapUp: boolean; pagesPerStep?: numbe
     response.writeHead(200, { "content-type": "text/event-stream" });
     response.end(
       options.heedsWrapUp && raw.includes(JSON.stringify(WRAP_UP_PROMPT).slice(1, -1))
-        ? chunk({ role: "assistant", content: "Read pages 0 to 59; the rest are unread." }, "stop")
+        ? chunk(
+            {
+              role: "assistant",
+              tool_calls: [
+                {
+                  index: 0,
+                  id: "finish",
+                  type: "function",
+                  function: {
+                    name: "runtime_finish_turn",
+                    arguments: JSON.stringify({
+                      status: "stop",
+                      evidence: [],
+                      reply: "Read pages 0 to 59; the rest are unread.",
+                    }),
+                  },
+                },
+              ],
+            },
+            "tool_calls",
+          )
         : chunk(
             {
               role: "assistant",

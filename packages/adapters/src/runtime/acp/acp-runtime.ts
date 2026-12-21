@@ -3,7 +3,6 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentToolResult } from "@earendil-works/pi-agent-core";
-import type { Api, Model, Models } from "@earendil-works/pi-ai";
 import { validateToolArguments } from "@earendil-works/pi-ai";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import type {
@@ -22,7 +21,6 @@ import { deliverFinishedShells } from "../../computers/sandbox/shell-command-str
 import { agentCliModelSeesImages } from "../../models/model-vision.js";
 import { sanitizeSensitiveText } from "../pi/pi-runtime-errors.js";
 import { modelStreamIdleTimeoutMs } from "../pi/pi-runtime-limits.js";
-import { createRuntimeModels } from "../pi/pi-runtime-models.js";
 import { COMPUTER_MODE_TOOLS } from "../pi/tools/pi-runtime-computer-mode.js";
 import type { ToolHost } from "../pi/tools/pi-runtime-tools.js";
 import {
@@ -32,6 +30,12 @@ import {
   toolCallBudgetExceededMessage,
   toolCallBudgetFor,
 } from "../pi/tools/pi-runtime-tools.js";
+import { TurnCompletionGate } from "../pi/turn-completion.js";
+import {
+  COMPLETION_RECOVERY_PROMPT,
+  COMPLETION_STOPPED_REPLY,
+} from "../pi/turn-completion.prompt.js";
+import { turnCompletionTool } from "../pi/turn-completion.tool-definition.js";
 import { fallbackSystemPrompt } from "../runtime.prompt.js";
 import type { AcpAgentDescriptor } from "./acp-agent.js";
 import type { AcpConnection } from "./acp-connection.js";
@@ -54,6 +58,7 @@ import {
   takeReplyElsewhere,
   trackCompactSupport,
 } from "./acp-sessions.js";
+import { toolHost } from "./acp-tool-host.js";
 import { contentHash, prepareTurn } from "./acp-turn.js";
 import { unknownToolText } from "./acp-turn.prompt.js";
 
@@ -77,8 +82,6 @@ const MAX_REMEMBERED_REPLIES = 200;
 const CANCEL_GRACE_MS = 3_000;
 
 const agentFolder = privateFolder("rakazo-agent-cli", false);
-
-let toolHostModels: Models | undefined;
 
 type Update = Record<string, unknown>;
 
@@ -222,6 +225,9 @@ async function runAcpTurn(
   let retention: SessionRetention = "temporary";
   /** The final reply a tool that ends the turn carries. */
   let terminatedReply: string | undefined;
+  let completedReply: string | undefined;
+  let completionStopped = false;
+  const completionGate = new TurnCompletionGate();
   let violation: Error | undefined;
   /** How the CLI removes a session, where it can. */
   let endSession: string | undefined;
@@ -248,12 +254,22 @@ async function runAcpTurn(
   const seesImages = agentCliModelSeesImages(descriptor, request.model.id);
   try {
     const host = toolHost(request, context, signal, push, cancelTurn, toolBudget);
+    host.completionGate = completionGate;
     const agentTools = toAgentTools(
       request.tools.filter(
         (tool) => !(seesImages ? MODE_SWITCH_TOOLS : SCREEN_TOOLS).has(tool.name),
       ),
       host,
     );
+    let completionName = "runtime_finish_turn";
+    while (agentTools.some((tool) => tool.name === completionName)) completionName += "_";
+    if (request.tools.length) {
+      agentTools.push(
+        turnCompletionTool(host, completionGate, completionName, (reply) => {
+          completedReply = reply;
+        }),
+      );
+    }
     const byName = new Map(agentTools.map((tool) => [tool.name, tool]));
     const ownToolCalls = new Set(
       agentTools.map((tool) => descriptor.toolCallName(ACP_TOOL_SERVER, tool.name)),
@@ -278,6 +294,8 @@ async function runAcpTurn(
       name: string,
       args: Record<string, unknown>,
     ): Promise<CallToolResult> => {
+      if (completedReply || completionStopped || host.pausePending)
+        return errorResult(COMPLETION_STOPPED_REPLY);
       const tool = byName.get(name);
       if (!tool) return errorResult(unknownToolText(name));
       toolsRunning += 1;
@@ -310,6 +328,13 @@ async function runAcpTurn(
           sanitizeSensitiveText(error instanceof Error ? error.message : String(error)),
         );
       } finally {
+        if (name === completionName) {
+          completionGate.recordCompletionAttempts(1);
+          if (!completedReply && completionGate.completionExhausted) {
+            completionStopped = true;
+            cancelTurn();
+          }
+        }
         toolsRunning -= 1;
         quietSince = Date.now();
       }
@@ -616,6 +641,26 @@ async function runAcpTurn(
       afterTool = true;
       response = await send([{ type: "text", text: finished }]);
     }
+    await toolsDone;
+    if (
+      !violation &&
+      !cancelled &&
+      !host.pausePending &&
+      !toolBudget.exceeded &&
+      !(toolBudget.refused ?? 0) &&
+      response.stopReason === "end_turn"
+    ) {
+      const decision = completionGate.finish({ toolResults: false });
+      if (decision === "recover") {
+        await reportUsage(request, descriptor, response.usage, push);
+        afterTool = true;
+        response = await send([{ type: "text", text: COMPLETION_RECOVERY_PROMPT }]);
+        await toolsDone;
+        if (!cancelled && !host.pausePending && !violation) completionStopped = true;
+      } else if (decision === "stop") {
+        completionStopped = true;
+      }
+    }
     if (violation) throw violation;
     const stopReason = response.stopReason;
     // The CLI did the model work whatever the stop, so its usage is recorded first.
@@ -644,15 +689,19 @@ async function runAcpTurn(
         !host.pausePending &&
         !terminatedReply &&
         !replyText.trim());
-    const ending = budgetStopped
-      ? toolCallBudgetExceededMessage(toolBudget.limit)
-      : !host.pausePending && terminatedReply
-        ? terminatedReply
-        : !host.pausePending && !replyText.trim() && !request.allowSilentEmpty
-          ? compact
-            ? "Compaction finished."
-            : request.emptyResponseText?.trim() || "No response. Try again."
-          : undefined;
+    const ending = completionStopped
+      ? COMPLETION_STOPPED_REPLY
+      : completedReply
+        ? completedReply
+        : budgetStopped
+          ? toolCallBudgetExceededMessage(toolBudget.limit)
+          : !host.pausePending && terminatedReply
+            ? terminatedReply
+            : !host.pausePending && !replyText.trim() && !request.allowSilentEmpty
+              ? compact
+                ? "Compaction finished."
+                : request.emptyResponseText?.trim() || "No response. Try again."
+              : undefined;
     if (ending) {
       const text = replyText.trim() ? `\n\n${ending}` : ending;
       push({ type: "text", text });
@@ -910,53 +959,6 @@ async function reportUsage(
     throw error;
   }
   push({ ...event, accounted: true });
-}
-
-function toolHost(
-  request: AgentRunRequest,
-  context: Partial<AdapterContext> | undefined,
-  signal: AbortSignal,
-  push: (event: AgentRuntimeEvent) => void,
-  abortTurn: () => void,
-  toolCallBudget: ReturnType<typeof toolCallBudgetFor>,
-): ToolHost {
-  // Tools never call a model through the host; the CLI is the model.
-  toolHostModels ??= createRuntimeModels();
-  const model = {
-    id: request.model.id,
-    name: request.model.id,
-    api: "acp",
-    provider: request.model.provider,
-    baseUrl: "",
-    reasoning: false,
-    input: ["text", "image"],
-    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-    contextWindow: 0,
-    maxTokens: 0,
-  } as Model<Api>;
-  return {
-    queue: { push, fail: () => {}, close: () => {}, iterate: () => ({}) as never },
-    context,
-    request,
-    activeModel: {
-      config: request.model,
-      models: toolHostModels,
-      model,
-      cardMaxTokens: 0,
-      apiKey: undefined,
-    },
-    models: toolHostModels,
-    model,
-    apiKey: undefined,
-    toolCallBudget,
-    toolCallSeq: { value: 0 },
-    providerToolCallIds: new Map(),
-    abortTurn,
-    signal,
-    pausePending: false,
-    pendingShells: [],
-    modelResponses: 0,
-  };
 }
 
 function textOf(content: unknown): string {

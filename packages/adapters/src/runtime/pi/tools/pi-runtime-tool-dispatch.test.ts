@@ -1057,6 +1057,7 @@ describe("Pi connector tool dispatch", () => {
     expect(fakeAgentState.tools.map((tool) => tool.name)).toEqual([
       READ_TOOL_RESULT,
       "destination_write",
+      "runtime_finish_turn",
     ]);
     expect(executeTool).toHaveBeenCalledWith(
       "destination.write",
@@ -2947,7 +2948,7 @@ describe("Pi connector tool dispatch", () => {
     const result = fakeAgentState.toolResult as {
       content: Array<{ type: string; text?: string }>;
     };
-    expect(result.content).toHaveLength(3);
+    expect(result.content).toHaveLength(4);
     expect(result.content[0]).toEqual({ type: "text", text: first });
     expect(result.content[1]).toEqual(image);
     expect(result.content[2]).toEqual({ type: "text", text: "bbbbb…" });

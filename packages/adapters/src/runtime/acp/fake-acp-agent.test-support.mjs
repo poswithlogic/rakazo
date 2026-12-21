@@ -28,6 +28,7 @@ const known = () =>
   );
 const servers = new Map();
 const thinkingSessions = new Map();
+const completionScenarios = new Map();
 let nextId = 1;
 const waiting = new Map();
 // Settles once the client cancels the turn, whenever the cancel arrives.
@@ -88,9 +89,57 @@ async function callTool(sessionId, name, args) {
   return result;
 }
 
+async function finish(sessionId, result, reply) {
+  const receipt = result.content
+    .find((part) => part.text?.startsWith("Runtime tool call ID:"))
+    ?.text.split(" ")[4]
+    ?.replace(/\.$/, "");
+  return callTool(sessionId, "runtime_finish_turn", {
+    status: result.isError ? "stop" : "done",
+    evidence: receipt ? [receipt] : [],
+    reply,
+  });
+}
+
 async function prompt(params) {
   const { sessionId } = params;
   const text = params.prompt.map((block) => block.text ?? "").join("\n");
+  if (text.startsWith("completion-case:")) {
+    completionScenarios.set(sessionId, text);
+    await callTool(sessionId, "get_weather", { city: "initial" });
+    update(sessionId, {
+      sessionUpdate: "agent_message_chunk",
+      content: { type: "text", text: "I will keep working in the background." },
+    });
+    return { stopReason: "end_turn" };
+  }
+  if (completionScenarios.has(sessionId)) {
+    const scenario = completionScenarios.get(sessionId);
+    if (scenario.endsWith("safe-read")) {
+      await callTool(sessionId, "send_note", { text: "must not execute" });
+      const result = await callTool(sessionId, "get_weather", { city: "recovery" });
+      record({ type: "completion_lookup", result });
+      await callTool(sessionId, "get_weather", { city: "extra must not execute" });
+      await callTool(sessionId, "runtime_finish_turn", {
+        status: "stop",
+        evidence: [],
+        reply: "Lookup recovered; original dry-run remains blocked.",
+      });
+    } else if (scenario.endsWith("invalid")) {
+      for (let n = 0; n < 2; n++) {
+        record({
+          type: "invalid_completion",
+          result: await callTool(sessionId, "runtime_finish_turn", {
+            status: scenario.endsWith("schema-invalid") ? "unknown-status" : "done",
+            evidence: ["fabricated"],
+            reply: "Done",
+          }),
+        });
+      }
+    }
+    return { stopReason: "end_turn" };
+  }
+  if (text.startsWith("The runtime has no verified completion")) return { stopReason: "end_turn" };
   if (text === "advertise compact") {
     update(sessionId, {
       sessionUpdate: "available_commands_update",
@@ -187,10 +236,7 @@ async function prompt(params) {
   if (approved) {
     const result = await callTool(sessionId, approved[1], JSON.parse(approved[2]));
     record({ type: "tool_result", result });
-    update(sessionId, {
-      sessionUpdate: "agent_message_chunk",
-      content: { type: "text", text: `Done: ${result.content[0].text}` },
-    });
+    await finish(sessionId, result, `Done: ${result.content[0].text}`);
     return { stopReason: "end_turn" };
   }
   if (text.includes("weather")) {
@@ -200,10 +246,7 @@ async function prompt(params) {
     });
     const result = await callTool(sessionId, "get_weather", { city: "Paris" });
     record({ type: "tool_result", result });
-    update(sessionId, {
-      sessionUpdate: "agent_message_chunk",
-      content: { type: "text", text: `It is ${result.content[0].text}.` },
-    });
+    await finish(sessionId, result, `It is ${result.content[0].text}.`);
     return {
       stopReason: "end_turn",
       usage: { inputTokens: 120, outputTokens: 8, totalTokens: 128 },
