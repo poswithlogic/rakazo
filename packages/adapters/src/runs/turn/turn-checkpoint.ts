@@ -46,6 +46,7 @@ const replyMetadata = new Set([
 /** Internal, versioned transcript; never a client event payload. */
 export interface TurnCheckpoint {
   version: 1;
+  completionGate?: import("../../runtime/pi/turn-completion.js").TurnCompletionState;
   /** Credential-free role state; absent on legacy checkpoints. */
   computerMode?: ComputerModeCheckpoint;
   /** Active backup account for a turn saved outside computer mode. */
