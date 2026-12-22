@@ -112,6 +112,7 @@ export function createTurnOutput(host: ToolHost, quotaContinuation?: { text: str
       stopThinking: () => void;
       piSession?: PiSessionHandle;
       toolsByAgentName: ReturnType<typeof agentToolDefinitions>;
+      completionToolName?: string;
       getFallbackState: () => FallbackStreamState;
     },
   ) {
@@ -149,6 +150,7 @@ export function createTurnOutput(host: ToolHost, quotaContinuation?: { text: str
       }
       if (event.type === "tool_execution_start") {
         stopThinking();
+        if (event.toolName === options.completionToolName) return;
         finishedCalls.delete(event.toolCallId);
         // Pi 1.6+ still emits start/end for trailing calls after abort so it can record
         // "Operation aborted"; skip activity and counting for calls that will not execute.

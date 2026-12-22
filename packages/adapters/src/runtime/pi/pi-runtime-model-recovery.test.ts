@@ -34,6 +34,7 @@ vi.mock("./models/pi-openai-compatible-provider.js", () => ({
 
 import { PiAgentRuntime } from "./pi-runtime.js";
 import { continuationOverlap, continuationRepeat } from "./pi-runtime-fallback.js";
+import { COMPLETION_STOPPED_REPLY } from "./turn-completion.prompt.js";
 
 // A plain model with a card ceiling above the 4k completion default, and a reasoning model
 // already at its 32k default with the input reserve as the limit.
@@ -136,6 +137,22 @@ const thinkingOnly = (
   );
 const reply = (target: Model<"openai-completions">, text = "Recovered.") =>
   stream(message(target, [{ type: "text", text }], "stop"));
+const stopReply = (target: Model<"openai-completions">, text = "Recovered.") =>
+  stream(
+    message(
+      target,
+      [
+        {
+          type: "toolCall",
+          id: "fixture-stop",
+          name: "runtime_finish_turn",
+          arguments: { status: "stop", reply: text, evidence: [] },
+        },
+      ],
+      "toolUse",
+    ),
+  );
+
 const toolCall = (target: Model<"openai-completions">, id: string) =>
   stream(
     message(
@@ -256,7 +273,7 @@ describe("a call that has only thought has not started", () => {
     providerState.stream
       .mockImplementationOnce(() => toolCall(plain, "effect-1"))
       .mockImplementationOnce(() => thinkingOnly(plain, "error", "terminated"))
-      .mockImplementation(() => reply(plain, "Done."));
+      .mockImplementation(() => stopReply(plain, "Done."));
     const input = request(plain);
     const events = await run(input);
     expect(providerState.stream).toHaveBeenCalledTimes(3);
@@ -405,18 +422,16 @@ describe("a call that spends its whole output budget on thinking", () => {
     expect(events.at(-1)).toEqual({ type: "done", text: "Recovered." });
   });
 
-  it("repeats at most three calls in one run", async () => {
-    // Each repeat recovers with a tool call, until the fourth run-out fails the run.
+  it("caps model retries and stops after bounded completion recovery", async () => {
+    // Three retries may execute work. Completion recovery adds two turns but no new effect.
     let call = 0;
     providerState.stream.mockImplementation(() => {
       call += 1;
       return call % 2 === 1 ? thinkingOnly(plain, "length") : toolCall(plain, `effect-${call}`);
     });
     const input = request(plain);
-    await expect(run(input)).rejects.toThrow(
-      "The model hit its output limit before writing a response.",
-    );
-    expect(providerState.stream).toHaveBeenCalledTimes(7);
+    expect((await run(input)).at(-1)).toEqual({ type: "done", text: COMPLETION_STOPPED_REPLY });
+    expect(providerState.stream).toHaveBeenCalledTimes(9);
     expect(input.executeTool).toHaveBeenCalledTimes(3);
   });
 });
@@ -588,7 +603,7 @@ describe("a reply cut off by a dropped connection", () => {
     expect(input.executeTool).toHaveBeenCalledOnce();
     expect(events.at(-1)).toEqual({
       type: "done",
-      text: "Done with the first part, now the second part.",
+      text: `Done with the first part, now the second part.\n\n${COMPLETION_STOPPED_REPLY}`,
     });
   });
 
@@ -621,7 +636,7 @@ describe("a tool call cut at the output limit", () => {
     providerState.stream
       .mockImplementationOnce(() => truncated(plain))
       .mockImplementationOnce(() => toolCall(plain, "whole"))
-      .mockImplementation(() => reply(plain, "Done."));
+      .mockImplementation(() => stopReply(plain, "Done."));
     const input = request(plain);
     const events = await run(input);
     expect(sentOptions().map((options) => options.maxTokens)).toEqual([4_096, 8_192, 4_096]);

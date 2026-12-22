@@ -18,7 +18,7 @@ import type {
   ModelEmulatorResponse,
   ModelEmulatorStep,
 } from "../model-emulator.js";
-import { startModelEmulator } from "../model-emulator.js";
+import { parseModelToolJson, startModelEmulator } from "../model-emulator.js";
 import { CONTACTS_CSV, CONTACTS_PATH, EXPORT_FIXTURE_URL } from "./computer-replay-fixture.js";
 
 export function computerReplayContext(): AdapterContext {
@@ -96,7 +96,7 @@ export async function runComputerReplay(
         },
         response: tool("read-csv", "read_file", { path: CONTACTS_PATH }),
       },
-      step({ type: "text", text: "Exported 2 contacts." }, "read-csv", (result) =>
+      step({ type: "stop", text: "Exported 2 contacts." }, "read-csv", (result) =>
         assert.equal(result.content, CONTACTS_CSV),
       ),
     ],
@@ -193,7 +193,7 @@ function lastToolResult(
       : Array.isArray(content)
         ? content.map((part: { text?: string }) => part.text ?? "").join("")
         : "";
-  return JSON.parse(text) as Record<string, unknown>;
+  return parseModelToolJson(text) as Record<string, unknown>;
 }
 
 export async function waitForReplayFile(

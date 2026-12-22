@@ -27,13 +27,29 @@ const sse = (events: Array<Record<string, unknown> & { type: string }>) =>
     },
   );
 
-/** One Messages API reply: text that ends the turn, or tool calls made together. */
+/** One Messages API reply: an explicit stop, or tool calls made together. */
 function reply(step: Step, toolName: string) {
   const blocks =
     typeof step === "string"
       ? [
-          { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
-          { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: step } },
+          {
+            type: "content_block_start",
+            index: 0,
+            content_block: {
+              type: "tool_use",
+              id: "fixture-stop",
+              name: "runtime_finish_turn",
+              input: {},
+            },
+          },
+          {
+            type: "content_block_delta",
+            index: 0,
+            delta: {
+              type: "input_json_delta",
+              partial_json: JSON.stringify({ status: "stop", reply: step, evidence: [] }),
+            },
+          },
           { type: "content_block_stop", index: 0 },
         ]
       : step.flatMap(({ id, file, viaBridge }, index) => [
@@ -75,7 +91,7 @@ function reply(step: Step, toolName: string) {
     ...blocks,
     {
       type: "message_delta",
-      delta: { stop_reason: typeof step === "string" ? "end_turn" : "tool_use" },
+      delta: { stop_reason: "tool_use" },
       usage: { output_tokens: 1 },
     },
     { type: "message_stop" },

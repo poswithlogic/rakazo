@@ -22,6 +22,7 @@ async function run(
   replies: Array<() => Response>,
   executeTool: NonNullable<AgentRunRequest["executeTool"]> = vi.fn(async () => ({ found: true })),
   signal: AbortSignal = AbortSignal.timeout(15_000),
+  overrides: Partial<AgentRunRequest> = {},
 ) {
   let calls = 0;
   const requests: string[] = [];
@@ -58,6 +59,7 @@ async function run(
       contextWindow: 128_000,
       maxTokens: 1024,
     },
+    ...overrides,
   };
   const events: AgentRuntimeEvent[] = [];
   for await (const event of runtime.run(request, { signal })) events.push(event);
@@ -68,6 +70,58 @@ it("leaves ordinary Q&A at one model turn", async () => {
   const result = await run([() => reply("Hello.")]);
   expect(result.calls).toBe(1);
   expect(result.events.at(-1)).toEqual({ type: "done", text: "Hello." });
+});
+
+it("executes the pending recovery read after checkpoint handback without granting another read", async () => {
+  const controller = new AbortController();
+  let checkpoint = "";
+  const executeTool = vi.fn(async () => ({ found: true }));
+  const runId = "checkpointed-recovery";
+  await expect(
+    run(
+      [
+        () => reply("", "lookup", {}, "first-read"),
+        () => reply("I will check once more."),
+        () => reply("", "lookup", {}, "recovery-read"),
+      ],
+      executeTool,
+      controller.signal,
+      {
+        runId,
+        onCheckpoint: async (capture) => {
+          const candidate = capture();
+          if (JSON.parse(candidate).completionGate?.recoveryUsed) {
+            checkpoint = candidate;
+            controller.abort();
+          }
+        },
+      },
+    ),
+  ).rejects.toThrow();
+  expect(checkpoint).not.toBe("");
+  expect(executeTool).toHaveBeenCalledTimes(1);
+  const resumed = await run(
+    [
+      () => reply("", "lookup", {}, "extra-read"),
+      () =>
+        reply(
+          "",
+          "runtime_finish_turn",
+          {
+            status: "done",
+            evidence: ["recovery-read"],
+            reply: "Lookup verified.",
+          },
+          "finish",
+        ),
+    ],
+    executeTool,
+    AbortSignal.timeout(15_000),
+    { runId, turnCheckpoint: checkpoint },
+  );
+  expect(executeTool).toHaveBeenCalledTimes(2);
+  expect(resumed.calls).toBe(2);
+  expect(resumed.events.at(-1)).toMatchObject({ type: "done", text: "Lookup verified." });
 });
 
 it.each([

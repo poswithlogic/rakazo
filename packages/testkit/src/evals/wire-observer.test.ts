@@ -2,7 +2,7 @@ import type { AgentRunRequest } from "@rakazo/adapter-kit";
 import { dispatcherFetch, PiAgentRuntime } from "@rakazo/adapters";
 import { expect, it, vi } from "vitest";
 import type { ModelEmulatorRequest } from "../model-emulator.js";
-import { startModelEmulator } from "../model-emulator.js";
+import { parseModelToolJson, startModelEmulator } from "../model-emulator.js";
 import { EvalServices } from "./services.js";
 import type { DiagnosticWireObservation } from "./wire-observer.js";
 import { diagnosticWireFetch } from "./wire-observer.js";
@@ -112,11 +112,11 @@ it("observes actual Pi post-selection JSON controls through twelve dependent com
       ...Array.from({ length: 12 }, () => ({
         expect() {},
         response(request: ModelEmulatorRequest) {
-          const result = JSON.parse(
+          const result = parseModelToolJson(
             String(request.messages.findLast((m) => m.role === "tool")?.content),
           );
           return result.nextCursor === null
-            ? { type: "text" as const, text: "ledger-indexer pending" }
+            ? { type: "stop" as const, text: "ledger-indexer pending" }
             : {
                 type: "tool" as const,
                 id: `private-segment-${result.segment}`,
@@ -178,7 +178,8 @@ it("observes actual Pi post-selection JSON controls through twelve dependent com
       expect(
         record.results?.every((r) => r.jsonValid && r.controlsValidated && r.nextCursorPresent),
       ).toBe(true);
-      expect(record.results?.at(-1)?.bytes).toBeLessThanOrEqual(12000);
+      // The payload budget excludes the separate receipt (under 128 bytes for these fixture IDs).
+      expect(record.results?.at(-1)?.bytes).toBeLessThanOrEqual(12000 + 128);
       // Earlier results go out as first sent until a rebuild compresses them all at once.
       const earlier = record.results?.slice(0, -1) ?? [];
       const sentBefore = records[index]!.results ?? [];

@@ -16,8 +16,19 @@ export interface ModelEmulatorRequest {
   tools?: Array<{ type: string; function: { name: string; parameters: unknown } }>;
 }
 
+/** Decode the tool's JSON payload, excluding the separate runtime receipt text block. */
+export function parseModelToolJson(content: unknown) {
+  return JSON.parse(
+    String(content).replace(
+      /\n+Runtime tool call ID: [^\n]+\. This identifies the call; only a successful result is completion evidence\.$/,
+      "",
+    ),
+  );
+}
+
 export type ModelEmulatorResponse =
   | { type: "text"; text: string }
+  | { type: "stop"; text: string }
   | {
       type: "tools";
       calls: Array<{ id: string; name: string; arguments: Record<string, unknown> }>;
@@ -97,7 +108,16 @@ export async function startModelEmulator(options: {
       const step = options.steps[stepIndex++];
       assert.ok(step, `Unexpected model request ${stepIndex}`);
       await step.expect(body);
-      const reply = typeof step.response === "function" ? step.response(body) : step.response;
+      const planned = typeof step.response === "function" ? step.response(body) : step.response;
+      const reply: ModelEmulatorResponse =
+        planned.type === "stop"
+          ? {
+              type: "tool",
+              id: `fixture-stop-${stepIndex}`,
+              name: "runtime_finish_turn",
+              arguments: { status: "stop", reply: planned.text, evidence: [] },
+            }
+          : planned;
       if (reply.type === "error") {
         response.writeHead(reply.status, { "content-type": "application/json" });
         response.end(JSON.stringify({ error: { message: reply.message, type: "fixture_error" } }));

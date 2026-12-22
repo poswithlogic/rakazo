@@ -80,7 +80,27 @@ async function runLoop(
       response.writeHead(200, { "content-type": "text/event-stream" });
       if (calls.length === 0) {
         response.end(
-          `${chunk({ role: "assistant", content: text ?? "Done." }, "stop")}data: [DONE]\n\n`,
+          `${chunk(
+            {
+              role: "assistant",
+              tool_calls: [
+                {
+                  index: 0,
+                  id: "fixture-stop",
+                  type: "function",
+                  function: {
+                    name: "runtime_finish_turn",
+                    arguments: JSON.stringify({
+                      status: "stop",
+                      reply: text ?? "Done.",
+                      evidence: [],
+                    }),
+                  },
+                },
+              ],
+            },
+            "tool_calls",
+          )}data: [DONE]\n\n`,
         );
         return;
       }

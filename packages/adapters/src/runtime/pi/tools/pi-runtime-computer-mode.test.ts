@@ -32,6 +32,11 @@ function response(
   id = name,
   thinking?: string,
 ) {
+  name ??= "runtime_finish_turn";
+  if (name === "runtime_finish_turn") {
+    args = { status: "stop", reply: "Done.", evidence: [] };
+    id = "fixture-stop";
+  }
   const message: AssistantMessage = {
     role: "assistant",
     api: target.api,

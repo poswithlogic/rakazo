@@ -19,7 +19,7 @@ it("isolates independent subagent effects with identical wire IDs and reconciles
   });
   const done = {
     expect() {},
-    response: { type: "text" as const, text: "Done." },
+    response: { type: "stop" as const, text: "Done." },
   };
   const model = await startModelEmulator({
     steps: [

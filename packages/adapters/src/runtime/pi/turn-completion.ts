@@ -9,12 +9,14 @@ export interface TurnCompletionState {
   recoveryTurns: number;
   completionAttempts: number;
   evidence: string[];
+  pendingReadId?: string;
 }
 
 export class TurnCompletionGate {
   private state: TurnCompletionState;
+  private resumedReadId?: string;
 
-  constructor(saved?: unknown) {
+  constructor(saved?: unknown, resumingCallIds: readonly string[] = []) {
     const state = saved as TurnCompletionState | undefined;
     if (
       state &&
@@ -26,6 +28,11 @@ export class TurnCompletionGate {
         state.recoveryTurns < 0 ||
         state.recoveryTurns > 2 ||
         ![0, 1, 2].includes(state.completionAttempts ?? 0) ||
+        (state.pendingReadId !== undefined &&
+          (typeof state.pendingReadId !== "string" ||
+            !state.pendingReadId ||
+            !state.recoveryUsed ||
+            state.remainingReads !== 0)) ||
         !Array.isArray(state.evidence) ||
         state.evidence.length > 256 ||
         state.evidence.some((id) => typeof id !== "string" || !id))
@@ -47,6 +54,10 @@ export class TurnCompletionGate {
           completionAttempts: 0,
           evidence: [],
         };
+    this.resumedReadId = resumingCallIds.includes(state?.pendingReadId ?? "")
+      ? state?.pendingReadId
+      : undefined;
+    this.state.pendingReadId = this.resumedReadId;
   }
 
   beforeTool(
@@ -54,6 +65,7 @@ export class TurnCompletionGate {
       ConnectorTool,
       "readOnly" | "readOnlyVetted" | "toolDiscovery" | "batch" | "explicitApproval"
     >,
+    id?: string,
   ): boolean {
     if (this.completionExhausted) return false;
     if (this.state.recoveryUsed) {
@@ -62,8 +74,13 @@ export class TurnCompletionGate {
         !tool.explicitApproval &&
         tool.readOnly !== false &&
         (tool.toolDiscovery === true || (tool.readOnly === true && tool.readOnlyVetted === true));
-      if (!safe || this.state.remainingReads === 0) return false;
+      if (!safe) return false;
+      if (this.state.remainingReads === 0) {
+        if (!id || id !== this.resumedReadId) return false;
+        this.resumedReadId = undefined;
+      }
       this.state.remainingReads = 0;
+      this.state.pendingReadId = id;
     }
     this.state.seenWork = true;
     return true;
@@ -81,6 +98,10 @@ export class TurnCompletionGate {
         }
       | undefined;
     const detail = (value?.details ?? value) as typeof value;
+    if (id === this.state.pendingReadId && detail?.running !== true) {
+      this.state.pendingReadId = undefined;
+      this.resumedReadId = undefined;
+    }
     const code = detail?.code ?? detail?.exitCode;
     if (
       !id ||

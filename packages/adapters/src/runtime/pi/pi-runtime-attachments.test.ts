@@ -86,7 +86,7 @@ describe("Pi runtime attachments", () => {
       // exhaust runtime
     }
 
-    expect(promptCalls.tools).toEqual([]);
+    expect(promptCalls.tools).toEqual([expect.objectContaining({ name: "runtime_finish_turn" })]);
     expect(promptCalls.images).toEqual([
       {
         type: "image",

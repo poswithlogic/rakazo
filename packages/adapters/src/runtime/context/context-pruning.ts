@@ -1,5 +1,6 @@
 import type { Message } from "@earendil-works/pi-ai";
 import { modelImageLimitError } from "@rakazo/core";
+import { completionReceiptText } from "../pi/turn-completion.prompt.js";
 import type { ContextSelectionOptions } from "./context-selection.js";
 import { shortenToolResultText } from "./context-selection.js";
 import {
@@ -199,6 +200,7 @@ export function shortenResult(
     1024,
     { name: message.toolName },
     {
+      receipt: completionReceiptText(message.toolCallId),
       afterUse: true,
       recoveryNotice: recoveryNotice?.(message.toolCallId, source),
     },

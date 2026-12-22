@@ -217,7 +217,7 @@ describe("Parallel through the ordinary bot caller", () => {
               expect(result).not.toContain("Invalid Parallel MCP response");
               expect(result.length).toBeLessThan(1_000);
             },
-            response: { type: "text", text: "The source supports the answer." },
+            response: { type: "stop", text: "The source supports the answer." },
           },
         ],
       });

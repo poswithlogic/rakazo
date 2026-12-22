@@ -41,7 +41,7 @@ describe("paused turn context", () => {
             ],
           },
         },
-        { expect() {}, response: { type: "text", text: "Done." } },
+        { expect() {}, response: { type: "stop", text: "Done." } },
       ],
     });
     try {
@@ -120,7 +120,7 @@ describe("paused turn context", () => {
               "outcome is unknown",
             );
           },
-          response: { type: "text", text: "Done." },
+          response: { type: "stop", text: "Done." },
         },
       ],
     });
@@ -193,7 +193,7 @@ describe("paused turn context", () => {
             ],
           },
         },
-        { expect() {}, response: { type: "text", text: "Done." } },
+        { expect() {}, response: { type: "stop", text: "Done." } },
       ],
     });
     const request: AgentRunRequest = {
@@ -263,7 +263,7 @@ describe("paused turn context", () => {
             expect(failed?.content).toContain("missing fixture file");
             expect(failed?.content).not.toContain("outcome is unknown");
           },
-          response: { type: "text", text: "Done." },
+          response: { type: "stop", text: "Done." },
         },
       ],
     });
@@ -406,7 +406,7 @@ describe("paused turn context", () => {
               tool_call_id: "question",
             });
           },
-          response: { type: "text", text: "Done." },
+          response: { type: "stop", text: "Done." },
         },
       ],
     });
@@ -705,7 +705,7 @@ describe("paused turn context", () => {
             });
             expect(JSON.stringify(request.messages)).not.toContain("Assistant:");
           },
-          response: { type: "text", text: "Done." },
+          response: { type: "stop", text: "Done." },
         },
       ],
     });
@@ -761,7 +761,7 @@ describe("paused turn context", () => {
                 group ? "[User]: Also take two." : "Also take two.",
               );
             },
-            response: { type: "text", text: "Done." },
+            response: { type: "stop", text: "Done." },
           },
         ],
       });
@@ -855,7 +855,7 @@ describe("paused turn context", () => {
                 expect(wire).toContain("data:image/png;base64,BAUG");
               }
             },
-            response: { type: "text", text: "Done." },
+            response: { type: "stop", text: "Done." },
           },
         ],
       });
@@ -958,7 +958,7 @@ describe("paused turn context", () => {
             ).toContain("outcome is unknown");
             expect(results.find((message) => message.tool_call_id === "pending")).toBeDefined();
           },
-          response: { type: "text", text: "Done." },
+          response: { type: "stop", text: "Done." },
         },
       ],
     });
@@ -1044,7 +1044,7 @@ describe("paused turn context", () => {
               ["second-question", "second-answer"],
             ]);
           },
-          response: { type: "text", text: "Done." },
+          response: { type: "stop", text: "Done." },
         },
       ],
     });

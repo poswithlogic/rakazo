@@ -9,7 +9,7 @@ import { deferred } from "@rakazo/core/test-async";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { estimateTextTokens } from "../../../adapters/src/runtime/context/context-selection.js";
 import type { ModelEmulatorRequest } from "../model-emulator.js";
-import { startModelEmulator } from "../model-emulator.js";
+import { parseModelToolJson, startModelEmulator } from "../model-emulator.js";
 
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => {
@@ -83,7 +83,7 @@ describe("real Pi against an offline model HTTP endpoint", () => {
               message: "Codex error: Our servers are currently overloaded. Please try again later.",
             },
           },
-          { expect: assertRetryContext, response: { type: "text", text: "Saved." } },
+          { expect: assertRetryContext, response: { type: "stop", text: "Saved." } },
         ],
       });
       cleanups.push(() => server.close());
@@ -141,7 +141,7 @@ describe("real Pi against an offline model HTTP endpoint", () => {
                   ?.tool_calls?.[0]?.id,
               ).toBe("bounded-tool");
             },
-            response: { type: "text", text: "Saved." },
+            response: { type: "stop", text: "Saved." },
           },
         ],
       });
@@ -183,14 +183,14 @@ describe("real Pi against an offline model HTTP endpoint", () => {
             firstMessages = request.messages;
             firstTools = request.tools;
           },
-          response: { type: "text", text: "Done." },
+          response: { type: "stop", text: "Done." },
         },
         {
           expect(request) {
             expect(request.messages).toEqual(firstMessages);
             expect(request.tools).toEqual(firstTools);
           },
-          response: { type: "text", text: "Done." },
+          response: { type: "stop", text: "Done." },
         },
       ],
     });
@@ -252,7 +252,7 @@ describe("real Pi against an offline model HTTP endpoint", () => {
             assertOriginals(request);
             expect(latestToolResult(request)?.tool_call_id).toBe("standalone-write");
           },
-          response: { type: "text", text: "Saved." },
+          response: { type: "stop", text: "Saved." },
         },
       ],
     });
@@ -337,7 +337,7 @@ describe("real Pi against an offline model HTTP endpoint", () => {
           expect(request) {
             expect(latestToolResult(request)?.tool_call_id).toBe("delegate");
           },
-          response: { type: "text", text: "Started." },
+          response: { type: "stop", text: "Started." },
         },
         {
           expect(request) {
@@ -359,7 +359,7 @@ describe("real Pi against an offline model HTTP endpoint", () => {
             expect(latestToolResult(request)?.tool_call_id).toBe("child-write");
             expect(String(latestToolResult(request)?.content)).toContain("truncated");
           },
-          response: { type: "text", text: "Saved." },
+          response: { type: "stop", text: "Saved." },
         },
       ],
     });
@@ -444,12 +444,12 @@ describe("real Pi against an offline model HTTP endpoint", () => {
               },
             ]);
             expect(latestToolResult(request)).toMatchObject({ tool_call_id: "write-1" });
-            expect(JSON.parse(String(latestToolResult(request)?.content))).toEqual({
+            expect(parseModelToolJson(latestToolResult(request)?.content)).toEqual({
               path: "notes.txt",
               bytes: 6,
             });
           },
-          response: { type: "text", text: "Saved notes.txt." },
+          response: { type: "stop", text: "Saved notes.txt." },
         },
       ],
     });
@@ -507,7 +507,7 @@ describe("real Pi against an offline model HTTP endpoint", () => {
             expect(latestToolResult(request)).toMatchObject({ tool_call_id: "denied-write" });
             expect(String(latestToolResult(request)?.content)).toContain("Fixture write denied");
           },
-          response: { type: "text", text: "The file could not be saved." },
+          response: { type: "stop", text: "The file could not be saved." },
         },
       ],
     });
