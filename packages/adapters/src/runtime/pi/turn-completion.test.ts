@@ -2,6 +2,22 @@ import { describe, expect, it } from "vitest";
 import { TurnCompletionGate } from "./turn-completion.js";
 
 describe("runtime turn completion", () => {
+  it("resumes only the checkpointed recovery read once and clears settled admission", () => {
+    const read = { readOnly: true, readOnlyVetted: true };
+    const gate = new TurnCompletionGate();
+    gate.beforeTool({});
+    gate.finish({ toolResults: false });
+    expect(gate.beforeTool(read, "pending-read")).toBe(true);
+    expect(gate.beforeTool(read, "pending-read")).toBe(false);
+    expect(new TurnCompletionGate(gate.snapshot()).beforeTool(read, "pending-read")).toBe(false);
+    const resumed = new TurnCompletionGate(gate.snapshot(), ["pending-read"]);
+    expect(resumed.beforeTool(read, "another-read")).toBe(false);
+    expect(resumed.beforeTool({ readOnly: false }, "pending-read")).toBe(false);
+    expect(resumed.beforeTool(read, "pending-read")).toBe(true);
+    expect(resumed.beforeTool(read, "pending-read")).toBe(false);
+    resumed.record("pending-read", { error: "lookup unavailable" });
+    expect(new TurnCompletionGate(resumed.snapshot()).beforeTool(read, "pending-read")).toBe(false);
+  });
   it("preserves the completion attempt limit across process handback", () => {
     const gate = new TurnCompletionGate();
     gate.recordCompletionAttempts(1);

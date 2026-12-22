@@ -15,6 +15,7 @@ import {
   SECRET_PAGE_READ_ON_NOTE,
 } from "../../secrets/bot-secret-request.prompt.js";
 import { USE_TOOL } from "../../tools/bridge-tool-names.js";
+import { completionReceiptText } from "../pi/turn-completion.prompt.js";
 import { providerContextPrefix } from "./context-cache-tracker.js";
 import {
   OMITTED_AFTER_USE,
@@ -594,8 +595,24 @@ export function shortenToolResultText(
   source: string,
   size: number,
   tool: { name?: string; arguments?: unknown } = {},
-  options: { afterUse?: boolean; recoveryNotice?: string; requireFit?: boolean } = {},
+  options: {
+    afterUse?: boolean;
+    recoveryNotice?: string;
+    requireFit?: boolean;
+    receipt?: string;
+  } = {},
 ): string {
+  const suffix = options.receipt ? `\n${options.receipt}` : "";
+  if (suffix && source.endsWith(suffix)) {
+    return (
+      shortenToolResultText(
+        source.slice(0, -suffix.length),
+        Math.max(0, size - suffix.length),
+        tool,
+        { ...options, receipt: undefined },
+      ) + suffix
+    );
+  }
   // A tool loaded by find_tool runs through use_tool; its result is shortened as that tool's.
   if (tool.name === USE_TOOL) {
     const call = tool.arguments as { name?: unknown; arguments?: unknown } | undefined;
@@ -846,6 +863,7 @@ export function selectContext<T extends ContextMessage>(
             nativeCall ?? { name: message.toolName },
             {
               afterUse: index < latestAssistant,
+              receipt: message.toolCallId ? completionReceiptText(message.toolCallId) : undefined,
               requireFit,
               recoveryNotice: message.toolCallId
                 ? options.toolResultRecoveryNotice?.(message.toolCallId, serialized)

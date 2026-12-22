@@ -419,7 +419,7 @@ function toAgentTool(
           // This makes the saved sequential tail safe to resolve on resume.
           if (host.pausePending)
             return { content: [], details: { skipped: true }, terminate: true };
-          if (host.completionGate && !host.completionGate.beforeTool(tool))
+          if (host.completionGate && !host.completionGate.beforeTool(tool, toolCallId))
             return {
               content: [{ type: "text", text: COMPLETION_READ_REFUSED }],
               details: { skipped: true },

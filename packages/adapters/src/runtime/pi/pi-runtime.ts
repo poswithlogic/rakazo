@@ -18,7 +18,11 @@ import { turnMedia } from "../../models/endpoints/turn-media.js";
 import { CUT_REPLY_CONTINUATION_PROMPT } from "../../runs/assembly/continuation.prompt.js";
 import { uniqueToolCallIdStream } from "../../runs/turn/tool-call-ids.js";
 import type { ComputerModeCheckpoint } from "../../runs/turn/turn-checkpoint.js";
-import { restoreTurnCheckpoint, serializeTurnCheckpoint } from "../../runs/turn/turn-checkpoint.js";
+import {
+  restoreTurnCheckpoint,
+  resumingTurnCheckpointCalls,
+  serializeTurnCheckpoint,
+} from "../../runs/turn/turn-checkpoint.js";
 import { ContextBudgetError } from "../context/context-selection.js";
 import { projectReplayedToolResults } from "../context/replayed-tool-results.js";
 import type { RuntimeContextDecision } from "../context/runtime-context.js";
@@ -294,6 +298,9 @@ export class PiAgentRuntime implements AgentRuntime {
             recoveryTurns: 0,
             evidence: [],
           },
+          saved && !request.resumeToolResult
+            ? resumingTurnCheckpointCalls(saved).map((call) => call.id)
+            : [],
         );
         host.completionGate = completionGate;
         const output = createTurnOutput(host, saved?.quotaContinuation);
@@ -809,6 +816,7 @@ export class PiAgentRuntime implements AgentRuntime {
         signal.addEventListener("abort", onAbort);
 
         output.subscribe(agent, {
+          completionToolName: completionName,
           stopThinking,
           piSession,
           toolsByAgentName,
