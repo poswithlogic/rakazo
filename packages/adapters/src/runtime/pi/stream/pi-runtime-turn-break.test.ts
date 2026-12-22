@@ -15,6 +15,26 @@ function chunk(delta: Record<string, unknown>, finishReason: string | null = nul
   })}\n\n`;
 }
 
+function finish(reply: string, evidence: string[]) {
+  return chunk(
+    {
+      role: "assistant",
+      tool_calls: [
+        {
+          index: 0,
+          id: "finish",
+          type: "function",
+          function: {
+            name: "runtime_finish_turn",
+            arguments: JSON.stringify({ status: "done", evidence, reply }),
+          },
+        },
+      ],
+    },
+    "tool_calls",
+  );
+}
+
 it("marks the reply to a finished shell as a new assistant message", async () => {
   let calls = 0;
   const server = createServer((request, response) => {
@@ -45,7 +65,7 @@ it("marks the reply to a finished shell as a new assistant message", async () =>
         : calls === 2
           ? chunk({ role: "assistant", content: "Started" }) +
             chunk({ content: " the job." }, "stop")
-          : chunk({ role: "assistant", content: "It finished." }, "stop");
+          : finish("It finished.", ["shell-1"]);
     response.end(`${body}data: [DONE]\n\n`);
   });
   server.listen(0, "127.0.0.1");
@@ -100,7 +120,7 @@ it("marks the reply to a finished shell as a new assistant message", async () =>
       events.flatMap((event) =>
         event.type === "text" ? [event.text] : event.type === "turn" ? ["<turn>"] : [],
       ),
-    ).toEqual(["Started", " the job.", "<turn>", "It finished."]);
+    ).toEqual(["Started", " the job.", "<turn>", "\n\nIt finished."]);
   } finally {
     server.close();
     server.closeAllConnections();
@@ -221,7 +241,7 @@ it("gives a finished command's output to the next model request, not to a turn a
           ? shellCall("background-two")
           : n === 4
             ? shellCall("quick-two")
-            : chunk({ role: "assistant", content: "All done." }, "stop"),
+            : finish("All done.", ["quick-two"]),
   );
   try {
     const texts = await runWithShells(
@@ -248,7 +268,7 @@ it("keeps the person's message moving while a command runs, and waits for it onl
         ? shellCall("quick")
         : n === 3
           ? chunk({ role: "assistant", content: "Working on it." }, "stop")
-          : chunk({ role: "assistant", content: "It finished." }, "stop"),
+          : finish("It finished.", ["background"]),
   );
   let exited = false;
   const background = new Promise<FinishedShell>((resolve) =>
@@ -277,7 +297,7 @@ it("keeps the person's message moving while a command runs, and waits for it onl
     expect(fixture.requests[2]).toContain("Any news?");
     expect(fixture.requests[2]).not.toContain("late output");
     expect(fixture.requests[3]).toContain("late output");
-    expect(texts).toEqual(["Working on it.", "It finished."]);
+    expect(texts).toEqual(["Working on it.", "\n\nIt finished."]);
   } finally {
     await fixture.close();
   }
@@ -285,11 +305,7 @@ it("keeps the person's message moving while a command runs, and waits for it onl
 
 it("sends a finished command's output and a person's message in the same request", async () => {
   const fixture = await modelFixture((n) =>
-    n === 1
-      ? shellCall("background")
-      : n === 2
-        ? shellCall("quick")
-        : chunk({ role: "assistant", content: "Done." }, "stop"),
+    n === 1 ? shellCall("background") : n === 2 ? shellCall("quick") : finish("Done.", ["quick"]),
   );
   let claims = 0;
   try {

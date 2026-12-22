@@ -13,7 +13,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { discardBotIntroRun } from "../discard-bot-intro.js";
 import { sessionCookieHeader } from "../index.js";
 import type { ModelEmulatorStep } from "../model-emulator.js";
-import { startModelEmulator } from "../model-emulator.js";
+import { parseModelToolJson, startModelEmulator } from "../model-emulator.js";
 import { asSystem } from "../system-db.js";
 
 type App = { request: (input: string, init?: RequestInit) => Response | Promise<Response> };
@@ -41,7 +41,7 @@ describe.skipIf(!databaseAvailable)("offline Pi computer approval", () => {
         (request) => {
           const result = request.messages.findLast((message) => message.role === "tool");
           expect(result?.tool_call_id).toBe(id);
-          const body = JSON.parse(String(result?.content));
+          const body = parseModelToolJson(result?.content);
           if (answer === "allow") expect(body).toMatchObject({ ok: true, completed: 1 });
           else expect(JSON.stringify(body)).toMatch(/denied/i);
           // Inspect the provider state while the run still owns its screen;
@@ -73,7 +73,7 @@ describe.skipIf(!databaseAvailable)("offline Pi computer approval", () => {
           {
             // Restore the original pending call before another model choice.
             expect: resultStep("pending-action"),
-            response: { type: "text", text: "Finished the approval fixture." },
+            response: { type: "stop", text: "Finished the approval fixture." },
             usage: {
               prompt_tokens: 2000,
               completion_tokens: 20,
@@ -96,7 +96,7 @@ describe.skipIf(!databaseAvailable)("offline Pi computer approval", () => {
               expect(result?.tool_call_id).toBe("pick");
               expect(result?.content).toContain("Second");
             },
-            response: { type: "text", text: "Folder selected." },
+            response: { type: "stop", text: "Folder selected." },
             usage: {
               prompt_tokens: 3000,
               completion_tokens: 20,

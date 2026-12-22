@@ -399,7 +399,7 @@ describe("executor paused transcript", () => {
                 JSON.stringify(request.messages).match(/data:image\/png;base64,iVBORw==/g),
               ).toHaveLength(1);
             },
-            response: { type: "text", text: "Read the image." },
+            response: { type: "stop", text: "Read the image." },
           },
         ],
       });
@@ -451,7 +451,7 @@ describe("executor paused transcript", () => {
           expect(request) {
             expect(JSON.stringify(request.messages)).not.toContain("data:image");
           },
-          response: { type: "text", text: "Routine done." },
+          response: { type: "stop", text: "Routine done." },
         },
       ],
     });
@@ -508,7 +508,7 @@ describe("executor paused transcript", () => {
               if (answer === "allow") expect(result?.content).toContain("fixture-approved-result");
               else expect(result?.content).toContain("denied");
             },
-            response: { type: "text", text: "Done." },
+            response: { type: "stop", text: "Done." },
           },
         ],
       });
@@ -564,7 +564,7 @@ describe("executor paused transcript", () => {
               for (const result of results)
                 expect(result.content).toContain("fixture-approved-result");
             },
-            response: { type: "text", text: "Done." },
+            response: { type: "stop", text: "Done." },
           },
         ],
       });
@@ -633,7 +633,7 @@ describe("executor paused transcript", () => {
                 "fixture-approved-result",
               );
             },
-            response: { type: "text", text: "Done." },
+            response: { type: "stop", text: "Done." },
           },
         ],
       });
@@ -697,7 +697,7 @@ describe("executor paused transcript", () => {
               results.find((message) => message.tool_call_id === "pending-read")?.content,
             ).toContain("fixture-approved-result");
           },
-          response: { type: "text", text: "Done." },
+          response: { type: "stop", text: "Done." },
         },
       ],
     });
@@ -751,7 +751,7 @@ describe("executor paused transcript", () => {
             const result = request.messages.find((m) => m.tool_call_id === "first-read");
             expect(result?.content).toContain("fixture-approved-result");
           },
-          response: { type: "text", text: "Done." },
+          response: { type: "stop", text: "Done." },
         },
       ],
     });
@@ -812,7 +812,7 @@ describe("executor paused transcript", () => {
             for (const result of results)
               expect(result.content).toContain("fixture-approved-result");
           },
-          response: { type: "text", text: "Done." },
+          response: { type: "stop", text: "Done." },
         },
       ],
     });
@@ -873,7 +873,7 @@ describe("executor paused transcript", () => {
             const result = request.messages.find((m) => m.tool_call_id === "repeat");
             expect(result?.content).toContain("fixture-approved-result");
           },
-          response: { type: "text", text: "Done." },
+          response: { type: "stop", text: "Done." },
         },
       ],
     });
@@ -918,7 +918,7 @@ describe("executor paused transcript", () => {
             arguments: { content: "approved-fixture" },
           },
         },
-        { expect() {}, response: { type: "text", text: "Done." } },
+        { expect() {}, response: { type: "stop", text: "Done." } },
       ],
     });
     try {
@@ -990,7 +990,7 @@ describe("executor paused transcript", () => {
               arguments: { content: "changed-fixture" },
             },
           },
-          { expect() {}, response: { type: "text", text: "Done." } },
+          { expect() {}, response: { type: "stop", text: "Done." } },
         ],
       });
       try {
@@ -1061,7 +1061,7 @@ describe("executor paused transcript", () => {
               if (approval) expect(JSON.stringify(result)).toContain("fixture-approved-result");
               if (pause === "ask_user") expect(JSON.stringify(result)).toContain("Two");
             },
-            response: { type: "text", text: "Done." },
+            response: { type: "stop", text: "Done." },
           },
         ],
       });
@@ -1148,7 +1148,7 @@ describe("executor paused transcript", () => {
           expect(request) {
             expect(toolResult(request, "pending")).toBeDefined();
           },
-          response: { type: "text", text: "Done." },
+          response: { type: "stop", text: "Done." },
         },
       ],
     });

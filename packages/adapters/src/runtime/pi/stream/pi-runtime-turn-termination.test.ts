@@ -383,7 +383,16 @@ it.each([false, true])(
           { type: "toolCall", id: "external", name: "mcp_read", arguments: { path: "" } },
         ]),
       )
-      .mockImplementation(() => reply(primary, "Model reply"));
+      .mockImplementation(() =>
+        toolCalls(primary, [
+          {
+            type: "toolCall",
+            id: "finish",
+            name: "runtime_finish_turn",
+            arguments: { status: "done", evidence: ["external"], reply: "Model reply" },
+          },
+        ]),
+      );
     const connectorTool = {
       name: "mcp_read",
       description: "Read external content",

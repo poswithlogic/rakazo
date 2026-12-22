@@ -436,6 +436,15 @@ function fixture(runId = "run-1") {
 }
 
 function respond(target: Model<"openai-completions">, calls: ToolCall[] = [], said?: string) {
+  if (!calls.length)
+    calls = [
+      {
+        type: "toolCall",
+        id: "fixture-stop",
+        name: "runtime_finish_turn",
+        arguments: { status: "stop", reply: "Done", evidence: [] },
+      },
+    ];
   const message: AssistantMessage = {
     role: "assistant",
     api: target.api,

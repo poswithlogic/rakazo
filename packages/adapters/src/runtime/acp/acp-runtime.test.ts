@@ -132,6 +132,54 @@ afterEach(() => {
 });
 
 describe("acpAgentRuntime", () => {
+  it("bounds a false background claim to one recovery prompt and an explicit stop", async () => {
+    const runtime = acpAgentRuntime(fallback, descriptor(), { accessCheck: allowed });
+    const executeTool = vi.fn(async () => ({ forecast: "sunny" }));
+    const result = await collect(
+      runtime,
+      request({ prompt: "completion-case:ignore", executeTool }),
+    );
+    expect(result.error).toBeUndefined();
+    expect(result.text).toContain("stopped without verified completion");
+    expect(requests("session/prompt")).toHaveLength(2);
+    expect(executeTool).toHaveBeenCalledTimes(1);
+  });
+
+  it("allows one vetted lookup after a missing-key failure without retrying writes", async () => {
+    const runtime = acpAgentRuntime(fallback, descriptor(), { accessCheck: allowed });
+    const executeTool = vi.fn(async (_name: string, args: Record<string, unknown>) =>
+      args.city === "initial" ? { error: "Missing Atavya key for dry-run" } : { found: true },
+    );
+    const result = await collect(
+      runtime,
+      request({
+        prompt: "completion-case:safe-read",
+        executeTool,
+        tools: TOOLS.map((tool) =>
+          tool.name === "get_weather" ? { ...tool, readOnlyVetted: true } : tool,
+        ),
+      }),
+    );
+    expect(result.error).toBeUndefined();
+    expect(executeTool.mock.calls.map(([name, args]) => [name, args.city])).toEqual([
+      ["get_weather", "initial"],
+      ["get_weather", "recovery"],
+    ]);
+    expect(result.text).toContain("Lookup recovered; original dry-run remains blocked.");
+    expect(requests("session/prompt")).toHaveLength(2);
+  });
+
+  it.each(["invalid", "schema-invalid"])(
+    "stops after two %s ACP completion attempts",
+    async (mode) => {
+      const runtime = acpAgentRuntime(fallback, descriptor(), { accessCheck: allowed });
+      const result = await collect(runtime, request({ prompt: `completion-case:${mode}` }));
+      expect(result.error).toBeUndefined();
+      expect(result.text).toContain("stopped without verified completion");
+      expect(recorded().filter((entry) => entry.type === "invalid_completion")).toHaveLength(2);
+      expect(requests("session/prompt")).toHaveLength(2);
+    },
+  );
   it("sends an advertised compact command alone and keeps unseen history for the next answer", async () => {
     const runtime = acpAgentRuntime(fallback, descriptor(), { accessCheck: allowed });
     const threadId = randomUUID();
@@ -184,7 +232,7 @@ describe("acpAgentRuntime", () => {
     const { events, text, error } = await collect(runtime, input);
 
     expect(error).toBeUndefined();
-    expect(text).toBe('Checking. It is {"forecast":"sunny"}.');
+    expect(text).toBe('Checking. \n\nIt is {"forecast":"sunny"}.');
     expect(input.executeTool).toHaveBeenCalledWith(
       "get_weather",
       { city: "Paris" },
@@ -197,9 +245,8 @@ describe("acpAgentRuntime", () => {
       "thinking_delta",
       "text",
       "tool",
-      "turn",
-      "text",
       "usage",
+      "text",
       "done",
     ]);
     expect(events.find((event) => event.type === "usage")).toMatchObject({
@@ -211,6 +258,7 @@ describe("acpAgentRuntime", () => {
     expect(recorded().find((event) => event.type === "tools")?.names).toEqual([
       "get_weather",
       "send_note",
+      "runtime_finish_turn",
     ]);
     // The tool endpoint answers only with this turn's token.
     expect(recorded().find((event) => event.type === "unauthenticated")?.status).toBe(401);
@@ -937,11 +985,13 @@ describe("acpAgentRuntime", () => {
         "get_weather",
         "request_takeover",
         "send_note",
+        "runtime_finish_turn",
       ]);
       expect(recorded().find((event) => event.type === "tool_result")?.result).toMatchObject({
         content: [
           { type: "text", text: "The screen." },
           { type: "image", data: "aW1hZ2U=", mimeType: "image/png" },
+          { type: "text", text: expect.stringContaining("Runtime tool call ID:") },
         ],
       });
     });
@@ -1178,6 +1228,7 @@ describe("acpAgentRuntime", () => {
     expect(recorded().find((event) => event.type === "tools")?.names).toEqual([
       "get_weather",
       "send_note",
+      "runtime_finish_turn",
     ]);
     const prompt = requests("session/prompt")[0]?.params as { prompt: Array<{ type: string }> };
     expect(prompt.prompt.map((block) => block.type)).toEqual(["text"]);

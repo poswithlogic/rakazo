@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { isRecord } from "@rakazo/core";
+import { parseModelToolJson } from "../model-emulator.js";
 
 /** Synthetic eval transport evidence, after SDK serialization. No prompt or request identifiers. */
 export type DiagnosticWireObservation = {
@@ -93,7 +94,7 @@ export function diagnosticWireFetch(
                   continue;
                 let result: unknown;
                 try {
-                  result = JSON.parse(message.content);
+                  result = parseModelToolJson(message.content);
                 } catch {
                   /* JSON validity is evidence; text is never retained. */
                 }

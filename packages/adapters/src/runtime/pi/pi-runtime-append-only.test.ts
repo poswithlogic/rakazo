@@ -147,7 +147,15 @@ function bindingProvider(toolCalls: number) {
               thinking,
               { type: "toolCall", id: `call-${step}`, name: "fetch_logs", arguments: { step } },
             ]
-          : [thinking, { type: "text", text: "Done." }],
+          : [
+              thinking,
+              {
+                type: "toolCall",
+                id: "fixture-stop",
+                name: "runtime_finish_turn",
+                arguments: { status: "stop", reply: "Done.", evidence: [] },
+              },
+            ],
       ),
     );
   });

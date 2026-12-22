@@ -62,8 +62,15 @@ function script(steps: Array<string | undefined>) {
       model: target.id,
       content: path
         ? [{ type: "toolCall", id: `call-${path}`, ...call }]
-        : [{ type: "text", text: "Done." }],
-      stopReason: path ? "toolUse" : "stop",
+        : [
+            {
+              type: "toolCall",
+              id: "finish",
+              name: "runtime_finish_turn",
+              arguments: { status: "stop", evidence: [], reply: "Stopped." },
+            },
+          ],
+      stopReason: "toolUse",
       timestamp: 1,
       usage: {
         input: 4,
@@ -170,7 +177,7 @@ describe("a turn whose process starts stopping", () => {
       role: "toolResult",
       toolCallId: "call-a",
     });
-    expect(resumedEvents.at(-1)).toEqual({ type: "done", text: "Done." });
+    expect(resumedEvents.at(-1)).toEqual({ type: "done", text: "Stopped." });
   });
 
   it("keeps the original request and tool result when new steering follows an approval", async () => {
@@ -294,7 +301,7 @@ describe("a turn whose process starts stopping", () => {
 
       // The fourth call is past the saved count's budget: refused, so the model answers instead.
       expect(calledPaths(resumed)).toEqual(["c"]);
-      expect(resumedEvents.at(-1)).toEqual({ type: "done", text: "Done." });
+      expect(resumedEvents.at(-1)).toEqual({ type: "done", text: "Stopped." });
     } finally {
       vi.unstubAllEnvs();
     }
@@ -308,7 +315,7 @@ describe("a turn whose process starts stopping", () => {
 
     expect(events.filter((event) => event.type === "yielded")).toHaveLength(1);
     expect(calledPaths(input)).toEqual(["a", "b"]);
-    expect(events.at(-1)).toEqual({ type: "done", text: "Done." });
+    expect(events.at(-1)).toEqual({ type: "done", text: "Stopped." });
   });
 
   it("finishes a turn whose last step is in flight instead of handing it back", async () => {
@@ -320,7 +327,7 @@ describe("a turn whose process starts stopping", () => {
     const events = await run(input);
 
     expect(events.some((event) => event.type === "yielded")).toBe(false);
-    expect(events.at(-1)).toEqual({ type: "done", text: "Done." });
+    expect(events.at(-1)).toEqual({ type: "done", text: "Stopped." });
   });
 });
 
@@ -362,7 +369,7 @@ it("runs every step of a turn whose process is not stopping", async () => {
   expect(events.some((event) => event.type === "yielded")).toBe(false);
   expect(calledPaths(input)).toEqual(["a", "b"]);
   expect(fake.stream).toHaveBeenCalledTimes(3);
-  expect(events.at(-1)).toEqual({ type: "done", text: "Done." });
+  expect(events.at(-1)).toEqual({ type: "done", text: "Stopped." });
 });
 
 it.each(["user", "routine", "follow_up", "helper"])(
@@ -859,8 +866,15 @@ it.each([
                   arguments: { name: tool, arguments: args } as unknown as ToolCall["arguments"],
                 },
               ]
-            : [{ type: "text", text: "Done." }],
-        stopReason: step === "call" ? "toolUse" : "stop",
+            : [
+                {
+                  type: "toolCall",
+                  id: "finish",
+                  name: "runtime_finish_turn",
+                  arguments: { status: "stop", evidence: [], reply: "Stopped." },
+                },
+              ],
+        stopReason: "toolUse",
         timestamp: 1,
         usage: {
           input: 4,
@@ -913,7 +927,7 @@ it.each([
 
     expect(resumedEvents.filter((event) => event.type === pause)).toHaveLength(0);
     expect(fake.stream).toHaveBeenCalledTimes(2);
-    expect(resumedEvents.at(-1)).toEqual({ type: "done", text: "Done." });
+    expect(resumedEvents.at(-1)).toEqual({ type: "done", text: "Stopped." });
     const resumedContext = fake.stream.mock.calls.at(-1)![1] as Context;
     const lastMessage = resumedContext.messages.at(-1)!;
     expect(lastMessage.role).toBe("toolResult");
@@ -1027,7 +1041,7 @@ describe("quota handback", () => {
     const resumedEvents = await run(resumed);
     expect(fake.stream.mock.calls[0]?.[0].id).toBe("replacement");
     expect(calledPaths(resumed)).toEqual(["b"]);
-    expect(resumedEvents.at(-1)).toEqual({ type: "done", text: "Done." });
+    expect(resumedEvents.at(-1)).toEqual({ type: "done", text: "Stopped." });
   });
 
   it("joins a partial answer after a switch", async () => {
@@ -1049,6 +1063,6 @@ describe("quota handback", () => {
       model: { ...input.model, id: "replacement" },
       turnCheckpoint: again.checkpoint,
     });
-    expect(events.at(-1)).toEqual({ type: "done", text: "First. Second. Done." });
+    expect(events.at(-1)).toEqual({ type: "done", text: "First. Second. \n\nStopped." });
   });
 });

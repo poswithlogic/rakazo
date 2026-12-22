@@ -112,7 +112,11 @@ describe("Pi computer tool dispatch", () => {
     }
 
     expect(fakeAgentState.result).toMatchObject({
-      content: [{ type: "text" }, { type: "image", mimeType: "image/png", data: "iVBORw0KGgo=" }],
+      content: [
+        { type: "text" },
+        { type: "image", mimeType: "image/png", data: "iVBORw0KGgo=" },
+        { type: "text", text: expect.stringContaining("Runtime tool call ID: observe-1.") },
+      ],
     });
     expect(fakeAgentState.systemPrompt).toBe("Follow the user's instructions.");
   });
@@ -144,7 +148,10 @@ describe("Pi computer tool dispatch", () => {
     }
 
     expect(fakeAgentState.result).toMatchObject({
-      content: [{ type: "text" }],
+      content: [
+        { type: "text" },
+        { type: "text", text: expect.stringContaining("Runtime tool call ID: observe-1.") },
+      ],
       details: { error: expect.stringMatching(/temporarily busy/) },
     });
     expect(events.some((event) => event.text?.includes("I hit a problem"))).toBe(false);

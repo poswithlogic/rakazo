@@ -125,6 +125,21 @@ function message(
   };
 }
 
+function stopMessage(target: Model<"openai-completions">, text: string) {
+  return message(
+    target,
+    [
+      {
+        type: "toolCall",
+        id: "fixture-stop",
+        name: "runtime_finish_turn",
+        arguments: { status: "stop", reply: text, evidence: [] },
+      },
+    ],
+    "toolUse",
+  );
+}
+
 function stream(_target: Model<"openai-completions">, response: AssistantMessage) {
   const result = new AssistantMessageEventStream();
   result.push({ type: "start", partial: { ...response, content: [], stopReason: "stop" } });
@@ -266,9 +281,7 @@ describe("Pi runtime transient model retries", () => {
     providerState.stream
       .mockImplementationOnce(() => stream(primary, message(primary, [call], "toolUse")))
       .mockImplementationOnce(() => stream(primary, failure))
-      .mockImplementation(() =>
-        stream(primary, message(primary, [{ type: "text", text: "Done." }], "stop")),
-      );
+      .mockImplementation(() => stream(primary, stopMessage(primary, "Done.")));
 
     const events = await run(input);
     expect(events.at(-1)).toEqual({ type: "done", text: "Done." });
@@ -298,9 +311,7 @@ describe("Pi runtime transient model retries", () => {
     providerState.stream
       .mockImplementationOnce(() => stream(primary, message(primary, [call], "toolUse")))
       .mockImplementationOnce(() => stream(primary, failure))
-      .mockImplementation(() =>
-        stream(primary, message(primary, [{ type: "text", text: "Done." }], "stop")),
-      );
+      .mockImplementation(() => stream(primary, stopMessage(primary, "Done.")));
 
     const events = await run(input);
     expect(events.at(-1)).toEqual({ type: "done", text: "Done." });
@@ -539,9 +550,7 @@ describe("Pi runtime transient model retries", () => {
         vi.setSystemTime(Date.now() + MODEL_STREAM_IDLE_TIMEOUT_MS);
         return stream(primary, message(primary, [], "error", MODEL_STREAM_IDLE_TIMEOUT_MESSAGE));
       })
-      .mockImplementation(() =>
-        stream(primary, message(primary, [{ type: "text", text: "Complete." }], "stop")),
-      );
+      .mockImplementation(() => stream(primary, stopMessage(primary, "Complete.")));
     expect(await run(input)).toContainEqual({ type: "text", text: "Complete." });
     expect(input.executeTool).toHaveBeenCalledOnce();
     expect(providerState.stream).toHaveBeenCalledTimes(3);
@@ -826,7 +835,7 @@ describe("Pi runtime transient model retries", () => {
           ),
         )
         .mockImplementation((target: Model<"openai-completions">) =>
-          stream(target, message(target, [{ type: "text", text: "Done." }], "stop")),
+          stream(target, stopMessage(target, "Done.")),
         );
       const appendMessage = vi.fn(async (_entry: AgentMessage) => undefined);
       vi.spyOn(PiJsonlSessionRecorder.prototype, "start").mockResolvedValue({ appendMessage });
@@ -1527,10 +1536,7 @@ describe("Pi runtime ordered model fallback", () => {
           );
         }
         backupContext = context;
-        return stream(
-          target,
-          message(target, [{ type: "text", text: "Finished safely." }], "stop"),
-        );
+        return stream(target, stopMessage(target, "Finished safely."));
       },
     );
 
@@ -1648,7 +1654,7 @@ describe("Pi runtime ordered model fallback", () => {
                 "toolUse",
               ),
             )
-          : stream(target, message(target, [{ type: "text", text: "Done" }], "stop"));
+          : stream(target, stopMessage(target, "Done"));
       },
     );
     await run(input);
@@ -1802,7 +1808,7 @@ describe("Pi runtime ordered model fallback", () => {
           target,
           wholeBackupFails && target.id === backupB.id
             ? message(target, [], "error", "413 Request too large")
-            : message(target, [{ type: "text", text: "Ready" }], "stop"),
+            : stopMessage(target, "Ready"),
         ),
       );
 
@@ -1815,7 +1821,7 @@ describe("Pi runtime ordered model fallback", () => {
     expect(context.messages).toContainEqual(
       expect.objectContaining({
         role: "toolResult",
-        content: [{ type: "text", text: evidence }],
+        content: expect.arrayContaining([{ type: "text", text: evidence }]),
       }),
     );
   });
@@ -1925,9 +1931,7 @@ describe("Pi runtime ordered model fallback", () => {
       .mockImplementationOnce(() =>
         stream(primary, message(primary, [], "error", "413 Request too large")),
       )
-      .mockImplementation((target) =>
-        stream(target, message(target, [{ type: "text", text: "Ready" }], "stop")),
-      );
+      .mockImplementation((target) => stream(target, stopMessage(target, "Ready")));
 
     await expect(run(input)).resolves.toContainEqual(
       expect.objectContaining({ type: "done", text: "Ready" }),
@@ -1983,7 +1987,7 @@ describe("Pi runtime ordered model fallback", () => {
             return stream(target, message(target, [call], "toolUse"));
           }
           backupImageCounts.push(countContextImages(context));
-          return stream(target, message(target, [{ type: "text", text: "backup answer" }], "stop"));
+          return stream(target, stopMessage(target, "backup answer"));
         },
       );
 
@@ -2042,7 +2046,7 @@ describe("Pi runtime ordered model fallback", () => {
           };
           return stream(target, message(target, [call], "toolUse"));
         }
-        return stream(target, message(target, [{ type: "text", text: "done looking" }], "stop"));
+        return stream(target, stopMessage(target, "done looking"));
       },
     );
 
@@ -2104,10 +2108,7 @@ describe("Pi runtime ordered model fallback", () => {
         };
         return stream(target, message(target, [call], "toolUse"));
       }
-      return stream(
-        target,
-        message(target, [{ type: "text", text: "The tool was denied." }], "stop"),
-      );
+      return stream(target, stopMessage(target, "The tool was denied."));
     });
 
     await run(input);
@@ -2345,7 +2346,7 @@ describe("Pi runtime ordered model fallback", () => {
 
   it("uses a backup when its context policy fits a turn near the window limit", async () => {
     const input = request([{ provider: backupA.provider, id: backupA.id, apiKey: "fake-key" }]);
-    input.history = [{ id: "older", role: "user", content: "Earlier conversation. ".repeat(870) }];
+    input.history = [{ id: "older", role: "user", content: "Earlier conversation. ".repeat(815) }];
     providerState.stream.mockImplementation((target) =>
       stream(
         target,
@@ -3106,9 +3107,7 @@ describe("Pi runtime thinking blocks bound to a different conversation", () => {
           ),
         ),
       )
-      .mockImplementation(() =>
-        stream(primary, message(primary, [{ type: "text", text: "Done." }], "stop")),
-      );
+      .mockImplementation(() => stream(primary, stopMessage(primary, "Done.")));
     const events = await run(request());
     expect(events.at(-1)).toEqual({ type: "done", text: "Done." });
     const contexts = providerState.stream.mock.calls.map(([, context]) => context as Context);
@@ -3162,7 +3161,7 @@ describe("Pi runtime thinking blocks bound to a different conversation", () => {
               "toolUse",
             ),
           )
-        : stream(target, message(target, [{ type: "text", text: "Done." }], "stop"));
+        : stream(target, stopMessage(target, "Done."));
     });
 
     const events = await run(input);
@@ -3186,7 +3185,7 @@ describe("Pi runtime thinking blocks bound to a different conversation", () => {
     ]);
     providerState.stream.mockImplementation((target: Model<"openai-completions">) => {
       if (target.provider !== primary.provider)
-        return stream(target, message(target, [{ type: "text", text: "backup answer" }], "stop"));
+        return stream(target, stopMessage(target, "backup answer"));
       return providerState.stream.mock.calls.length === 1
         ? stream(
             target,
@@ -3245,7 +3244,7 @@ describe("Pi runtime thinking blocks bound to a different conversation", () => {
       .mockImplementation((target: Model<"openai-completions">) =>
         target.provider === primary.provider
           ? stream(target, message(target, [], "error", "429 rate_limit_error"))
-          : stream(target, message(target, [{ type: "text", text: "backup answer" }], "stop")),
+          : stream(target, stopMessage(target, "backup answer")),
       );
 
     const events = await run(input);
@@ -3302,7 +3301,7 @@ describe("Pi runtime output reservation recovery", () => {
             "toolUse",
           ),
         );
-      return stream(target, message(target, [{ type: "text", text: "Ready" }], "stop"));
+      return stream(target, stopMessage(target, "Ready"));
     });
     const events = await run(input);
     expect(caps).toEqual([4096, 1024, 1024]);
@@ -3901,7 +3900,7 @@ describe("Pi runtime fallback error classes and mid-run switches", () => {
       backupCalls += 1;
       return backupCalls === 1
         ? stream(target, message(target, [call("second", "two")], "toolUse"))
-        : stream(target, message(target, [{ type: "text", text: "done" }], "stop"));
+        : stream(target, stopMessage(target, "done"));
     });
 
     await run(input);
@@ -3966,7 +3965,7 @@ describe("Pi runtime reasoning efforts an endpoint refuses", () => {
           ),
         )
         .mockImplementation((target: Model<"openai-completions">) =>
-          stream(target, message(target, [{ type: "text", text: "Done." }], "stop")),
+          stream(target, stopMessage(target, "Done.")),
         );
 
       const events = await run(input);
@@ -4262,7 +4261,7 @@ describe("Pi runtime empty replies", () => {
         );
       return stream(
         primary,
-        message(primary, calls === 2 ? [] : [{ type: "text", text: "Done." }], "stop"),
+        calls === 2 ? message(primary, [], "stop") : stopMessage(primary, "Done."),
       );
     });
 
@@ -4366,9 +4365,7 @@ describe("Pi runtime tool call ids", () => {
       .mockImplementationOnce(() =>
         stream(primary, message(primary, calls(["call_0", "", ""]), "toolUse")),
       )
-      .mockImplementation(() =>
-        stream(primary, message(primary, [{ type: "text", text: "Done." }], "stop")),
-      );
+      .mockImplementation(() => stream(primary, stopMessage(primary, "Done.")));
 
     const events = await run(request());
 

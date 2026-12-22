@@ -44,6 +44,9 @@ import {
 } from "../../context/tool-result-recovery.tool-definition.js";
 import type { PiAgentRuntimeOptions } from "../pi-runtime.js";
 import type { RuntimeModelTarget } from "../pi-runtime-models.js";
+import type { TurnCompletionGate } from "../turn-completion.js";
+import { COMPLETION_READ_REFUSED } from "../turn-completion.prompt.js";
+import { withCompletionReceipt } from "../turn-completion-result.js";
 import { recordPiTelemetryContent, withPiTelemetrySpan } from "../usage/pi-telemetry.js";
 import { codeModeAgentTool, codeModeRuntime } from "./code-mode/code-mode.js";
 import { codeModeTool } from "./code-mode/code-mode.tool-definition.js";
@@ -133,6 +136,11 @@ export function toAgentTools(toolDefs: readonly ConnectorTool[], host: ToolHost)
         execute: async (...args: Parameters<AgentTool["execute"]>) => {
           if (host.pausePending)
             return { content: [], details: { skipped: true }, terminate: true };
+          if (host.completionGate && !host.completionGate.beforeTool(codeModeTool))
+            return {
+              content: [{ type: "text", text: COMPLETION_READ_REFUSED }],
+              details: { skipped: true },
+            };
           if (!beginToolCall(host))
             return {
               content: [
@@ -141,7 +149,13 @@ export function toAgentTools(toolDefs: readonly ConnectorTool[], host: ToolHost)
               details: { skipped: true },
             };
           try {
-            return await script.execute(...args);
+            const result = await script.execute(...args);
+            if (!host.pausePending && host.pendingShells.length === 0)
+              host.completionGate?.record(args[0], result);
+            return withCompletionReceipt(result, args[0], host);
+          } catch (error) {
+            host.completionGate?.record(args[0], undefined, error);
+            throw error;
           } finally {
             endToolCall(host);
           }
@@ -405,6 +419,11 @@ function toAgentTool(
           // This makes the saved sequential tail safe to resolve on resume.
           if (host.pausePending)
             return { content: [], details: { skipped: true }, terminate: true };
+          if (host.completionGate && !host.completionGate.beforeTool(tool, toolCallId))
+            return {
+              content: [{ type: "text", text: COMPLETION_READ_REFUSED }],
+              details: { skipped: true },
+            };
           await host.captureCheckpoint?.(toolCallId || rawCallId, executionId);
           signal?.throwIfAborted();
           if (host.pausePending)
@@ -434,6 +453,7 @@ function toAgentTool(
           const startedAt = Date.now();
           let result: unknown;
           let failure: unknown;
+          let pendingShell = false;
           try {
             result = await (async () => {
               if (tool.name === READ_TOOL_RESULT && !tool.route && host.toolResultRecovery) {
@@ -570,7 +590,10 @@ function toAgentTool(
                   tool.route,
                   {
                     onShellStillRunning: (completion) => {
-                      host.pendingShells.push(completion);
+                      pendingShell = true;
+                      host.pendingShells.push(
+                        host.completionGate?.track(toolCallId, completion) ?? completion,
+                      );
                     },
                   },
                 );
@@ -626,9 +649,11 @@ function toAgentTool(
             const reported = markSoftFailure(result as AgentToolResult<unknown>);
             // The sandbox needs intact data without model-facing budget warnings.
             if (host.scriptExecution) return reported;
-            const finished = keepToolResultWhole(tool.name, args)
-              ? reported
-              : boundAgentToolResult(reported);
+            const finished = withCompletionReceipt(
+              keepToolResultWhole(tool.name, args) ? reported : boundAgentToolResult(reported),
+              toolCallId,
+              host,
+            );
             // Counted when the call finishes, so parallel siblings have taken their slots.
             const budgetWarning = host.steersBudgetWarning
               ? undefined
@@ -644,9 +669,7 @@ function toAgentTool(
             failure = error;
             throw error;
           } finally {
-            // Pi only terminates a parallel batch when every result terminates.
-            // A single paused or turn-ending call must stop the turn before another
-            // model request, or the next assistant message replaces its final reply.
+            // Stop before the next model request when any parallel call pauses or ends the turn.
             if (host.pausePending || isTerminatingReplyResult(result)) host.abortTurn?.();
             const details = (
               result as AgentToolResult<{ error?: unknown; isError?: unknown }> | undefined
@@ -665,6 +688,8 @@ function toAgentTool(
               ...(failure === undefined ? {} : { error: failure }),
               ...(host.pausePending ? { paused: true } : {}),
             };
+            if (!host.pausePending && !pendingShell)
+              host.completionGate?.record(toolCallId, result, failure);
             try {
               void Promise.resolve(host.request.onToolCompleted?.(completion)).catch(
                 () => undefined,
@@ -731,6 +756,7 @@ export interface EventQueue {
 }
 
 export interface ToolHost {
+  completionGate?: TurnCompletionGate;
   context?: Partial<AdapterContext>;
   modelFetch?: typeof globalThis.fetch;
   onContextDecision?: PiAgentRuntimeOptions["onContextDecision"];

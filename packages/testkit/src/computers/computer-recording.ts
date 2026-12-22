@@ -15,7 +15,7 @@ import {
   PiAgentRuntime,
 } from "@rakazo/adapters";
 import type { ModelEmulatorRequest, ModelEmulatorStep } from "../model-emulator.js";
-import { startModelEmulator } from "../model-emulator.js";
+import { parseModelToolJson, startModelEmulator } from "../model-emulator.js";
 import { computerReplayContext, controlsInTree, waitForReplayFile } from "./computer-replay.js";
 import {
   CONTACTS_CSV,
@@ -168,7 +168,7 @@ function toolResults(request: ModelEmulatorRequest) {
 function resultObject(content: unknown): Record<string, unknown> | undefined {
   const text = typeof content === "string" ? content : "";
   try {
-    return JSON.parse(text) as Record<string, unknown>;
+    return parseModelToolJson(text) as Record<string, unknown>;
   } catch {
     return undefined;
   }
@@ -222,7 +222,7 @@ export function contactsReplaySteps(record: ContactsRecording): ModelEmulatorSte
       }
     },
     response(request) {
-      if (!step) return { type: "text" as const, text: "Fixture replay complete." };
+      if (!step) return { type: "stop" as const, text: "Fixture replay complete." };
       let name: string;
       let args: Record<string, unknown> = {};
       switch (step.op) {

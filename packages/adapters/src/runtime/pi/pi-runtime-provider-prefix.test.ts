@@ -350,6 +350,9 @@ describe("Pi outgoing provider prefixes", () => {
         expect.objectContaining({
           function: expect.objectContaining({ name: "fixture_read" }),
         }),
+        expect.objectContaining({
+          function: expect.objectContaining({ name: "runtime_finish_turn" }),
+        }),
       ]);
       for (const request of requests) {
         expect(request.messages[0]?.role).toBe("system");

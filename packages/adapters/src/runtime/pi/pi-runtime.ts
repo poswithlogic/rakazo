@@ -18,7 +18,11 @@ import { turnMedia } from "../../models/endpoints/turn-media.js";
 import { CUT_REPLY_CONTINUATION_PROMPT } from "../../runs/assembly/continuation.prompt.js";
 import { uniqueToolCallIdStream } from "../../runs/turn/tool-call-ids.js";
 import type { ComputerModeCheckpoint } from "../../runs/turn/turn-checkpoint.js";
-import { restoreTurnCheckpoint, serializeTurnCheckpoint } from "../../runs/turn/turn-checkpoint.js";
+import {
+  restoreTurnCheckpoint,
+  resumingTurnCheckpointCalls,
+  serializeTurnCheckpoint,
+} from "../../runs/turn/turn-checkpoint.js";
 import { ContextBudgetError } from "../context/context-selection.js";
 import { projectReplayedToolResults } from "../context/replayed-tool-results.js";
 import type { RuntimeContextDecision } from "../context/runtime-context.js";
@@ -69,6 +73,9 @@ import {
   toolCallBudgetFor,
 } from "./tools/pi-runtime-tools.js";
 import { turnBudget } from "./tools/turn-budget.js";
+import { TurnCompletionGate } from "./turn-completion.js";
+import { COMPLETION_RECOVERY_PROMPT, COMPLETION_STOPPED_REPLY } from "./turn-completion.prompt.js";
+import { turnCompletionTool } from "./turn-completion.tool-definition.js";
 import { withPiTelemetry } from "./usage/pi-telemetry.js";
 import { observedPiStream } from "./usage/pi-usage.js";
 
@@ -282,9 +289,31 @@ export class PiAgentRuntime implements AgentRuntime {
           steersBudgetWarning: true,
         };
         resumeHost = host;
+        const completionGate = new TurnCompletionGate(
+          saved?.completionGate ?? {
+            version: 1,
+            seenWork: Boolean(saved?.toolCallCount),
+            recoveryUsed: false,
+            remainingReads: 1,
+            recoveryTurns: 0,
+            evidence: [],
+          },
+          saved && !request.resumeToolResult
+            ? resumingTurnCheckpointCalls(saved).map((call) => call.id)
+            : [],
+        );
+        host.completionGate = completionGate;
         const output = createTurnOutput(host, saved?.quotaContinuation);
         host.hasNarrated = output.hasNarrated;
         const allTools = toAgentTools(toolDefs, host);
+        let completionName = "runtime_finish_turn";
+        while (allTools.some((tool) => tool.name === completionName)) completionName += "_";
+        let completedReply: string | undefined;
+        allTools.push(
+          turnCompletionTool(host, completionGate, completionName, (reply) => {
+            completedReply = reply;
+          }),
+        );
         const prepared = await preparePiTurn(host, allTools, this.sessionRecorder);
         const {
           toolsByAgentName,
@@ -605,6 +634,11 @@ export class PiAgentRuntime implements AgentRuntime {
               ? async () => activeStreamTarget.credentials?.accessToken ?? activeStreamTarget.apiKey
               : async () => apiKey,
           finishTurn: async (turn, turnSignal) => {
+            // Count results here, including schema rejections that never enter execute.
+            // Do this before handback so a process restart cannot reset the limit.
+            completionGate.recordCompletionAttempts(
+              turn.toolResults.filter((result) => result.toolName === completionName).length,
+            );
             let finishedShells: string | undefined;
             await deliverFinishedShells(
               (text) => {
@@ -620,6 +654,7 @@ export class PiAgentRuntime implements AgentRuntime {
             // The hand-back is only a shortcut: when it fails, the turn goes on here as before.
             if (
               request.yieldSignal?.aborted &&
+              !completionGate.completionExhausted &&
               !handBackFailed &&
               turn.toolResults.length > 0 &&
               !turnSignal?.aborted &&
@@ -661,6 +696,30 @@ export class PiAgentRuntime implements AgentRuntime {
             // follow-up waits until the model stops and then costs one model turn each.
             if (finishedShells)
               agent.steer({ role: "user", content: finishedShells, timestamp: Date.now() });
+            const completion = completionGate.finish({
+              toolResults: turn.toolResults.length > 0,
+              aborted:
+                signal.aborted ||
+                turnSignal?.aborted ||
+                turn.message.stopReason === "error" ||
+                turn.message.stopReason === "aborted",
+              paused: host.pausePending,
+              uncertain: Boolean(output.terminatedReply),
+              pending: Boolean(finishedShells) || host.pendingShells.length > 0,
+            });
+            if (completion === "recover") {
+              agent.steer({
+                role: "user",
+                content: COMPLETION_RECOVERY_PROMPT,
+                timestamp: Date.now(),
+              });
+              return { action: "continue" };
+            }
+            if (completion === "continue") return { action: "continue" };
+            if (completion === "stop") {
+              output.endAtToolResult(COMPLETION_STOPPED_REPLY);
+              return { action: "end" };
+            }
           },
           prepareNextTurnWithContext: async (turn, turnSignal) => {
             const update = computer
@@ -715,24 +774,27 @@ export class PiAgentRuntime implements AgentRuntime {
             (saved?.backupModel || !sameModelTarget(active, request.model))
               ? turnModelSelection(active)
               : undefined;
-          return buildTurnCheckpoint({
-            sentContext,
-            stateMessages: agent.state.messages,
-            scriptExecution: host.scriptExecution,
-            restoringCalls: prepared.restoringCalls,
-            tools,
-            pendingToolCallId,
-            toolCallCount: host.toolCallBudget.count,
-            computerMode,
-            backupModel: backup,
-            mainModelConfig: mode === "main" ? activeStreamTarget.config : mainTarget.config,
-            provider: activeStreamTarget.model.provider,
-            modelId: activeStreamTarget.model.id,
-            systemPrompt,
-            representedHistoryIds,
-            turnMessageIds: prepared.turnMessageIds,
-            foundConnectorTools: host.foundConnectorTools,
-          });
+          return {
+            ...buildTurnCheckpoint({
+              sentContext,
+              stateMessages: agent.state.messages,
+              scriptExecution: host.scriptExecution,
+              restoringCalls: prepared.restoringCalls,
+              tools,
+              pendingToolCallId,
+              toolCallCount: host.toolCallBudget.count,
+              computerMode,
+              backupModel: backup,
+              mainModelConfig: mode === "main" ? activeStreamTarget.config : mainTarget.config,
+              provider: activeStreamTarget.model.provider,
+              modelId: activeStreamTarget.model.id,
+              systemPrompt,
+              representedHistoryIds,
+              turnMessageIds: prepared.turnMessageIds,
+              foundConnectorTools: host.foundConnectorTools,
+            }),
+            completionGate: completionGate.snapshot(),
+          };
         };
         host.captureCheckpoint = async (toolCallId, executionId) => {
           if (!request.onCheckpoint) return;
@@ -754,6 +816,7 @@ export class PiAgentRuntime implements AgentRuntime {
         signal.addEventListener("abort", onAbort);
 
         output.subscribe(agent, {
+          completionToolName: completionName,
           stopThinking,
           piSession,
           toolsByAgentName,
@@ -849,13 +912,26 @@ export class PiAgentRuntime implements AgentRuntime {
           request.sourceMessageId &&
           prepared.turnMessageIds &&
           !budgetExceeded &&
-          !output.terminatedReply
+          (!output.terminatedReply || completedReply !== undefined)
         ) {
+          // The runtime completion tool supplies the final reply. Preserve it in history
+          // without replaying the internal completion call on the next user turn.
+          const lastAssistant = agent.state.messages.findLast(
+            (message) => message.role === "assistant",
+          );
+          const transcriptReply =
+            completedReply !== undefined && lastAssistant?.role === "assistant"
+              ? {
+                  ...lastAssistant,
+                  content: [{ type: "text" as const, text: completedReply }],
+                  stopReason: "stop" as const,
+                }
+              : terminalMessage;
           const transcript = host.pausePending
             ? undefined
             : captureTurnTranscript(
                 sentContext?.context.messages,
-                terminalMessage,
+                transcriptReply,
                 [...prepared.turnMessageIds],
                 request.sourceMessageId,
                 contextPolicy.turnCache(),

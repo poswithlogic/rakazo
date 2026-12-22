@@ -2,7 +2,7 @@ import type { AgentRunRequest } from "@rakazo/adapter-kit";
 import { PiAgentRuntime } from "@rakazo/adapters";
 import { describe, expect, it } from "vitest";
 import { estimateTextTokens } from "../../../adapters/src/runtime/context/context-selection.js";
-import { startModelEmulator } from "../model-emulator.js";
+import { parseModelToolJson, startModelEmulator } from "../model-emulator.js";
 
 describe("structured results through real Pi context selection", () => {
   it("preserves valid history JSON and follows a shortened original-text cursor", async () => {
@@ -22,7 +22,7 @@ describe("structured results through real Pi context selection", () => {
         },
         {
           expect(request) {
-            const result = JSON.parse(
+            const result = parseModelToolJson(
               String(request.messages.findLast((message) => message.role === "tool")?.content),
             );
             expect(result.messages[0].text).toContain("ORBIT-731");
@@ -41,13 +41,13 @@ describe("structured results through real Pi context selection", () => {
         },
         {
           expect(request) {
-            const result = JSON.parse(
+            const result = parseModelToolJson(
               String(request.messages.findLast((message) => message.role === "tool")?.content),
             );
             expect(result.messages[0].textOffset).toBe(cursor);
             expect(result.messages[0].text).toBe(original.slice(cursor, cursor + 120));
           },
-          response: { type: "text", text: "Original fact verified: ORBIT-731." },
+          response: { type: "stop", text: "Original fact verified: ORBIT-731." },
         },
       ],
     });
@@ -104,6 +104,9 @@ describe("structured results through real Pi context selection", () => {
       server.assertComplete();
       expect(calls).toBe(2);
       expect(finalText).toContain("ORBIT-731");
+    } catch (error) {
+      server.assertComplete();
+      throw error;
     } finally {
       await server.close();
     }
@@ -122,7 +125,7 @@ describe("structured results through real Pi context selection", () => {
             expect(serialized).not.toContain("obsolete-old-0");
             if (index > 0) {
               const tool = request.messages.findLast((message) => message.role === "tool");
-              const result = JSON.parse(String(tool?.content));
+              const result = parseModelToolJson(String(tool?.content));
               expect(result.segment).toBe(index - 1);
               expect(result.nextCursor).toBe(index === 12 ? null : `segment-${index}`);
               expect(result.approval).toBe("pending");
@@ -131,7 +134,7 @@ describe("structured results through real Pi context selection", () => {
           },
           response:
             index === 12
-              ? { type: "text" as const, text: "All twelve segments verified; approval pending." }
+              ? { type: "stop" as const, text: "All twelve segments verified; approval pending." }
               : {
                   type: "tool" as const,
                   id: `diagnostic-${index}`,
@@ -189,6 +192,9 @@ describe("structured results through real Pi context selection", () => {
         expect(finalText).toContain("approval pending");
         expect(decisions.some((decision) => decision.truncatedToolResults > 0)).toBe(true);
         expect(decisions.at(-1)!.droppedMessages).toBeGreaterThan(decisions[0]!.droppedMessages);
+      } catch (error) {
+        server.assertComplete();
+        throw error;
       } finally {
         await server.close();
       }

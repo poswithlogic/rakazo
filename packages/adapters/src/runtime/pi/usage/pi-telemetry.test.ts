@@ -12,7 +12,8 @@ import {
 import { runWithLogContext } from "@rakazo/logging";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { internalAgentToolResult } from "../../../approvals/approval-effect.js";
-import { MISSING_TOOL_FINAL_RESPONSE_ERROR, PiAgentRuntime } from "../pi-runtime.js";
+import { PiAgentRuntime } from "../pi-runtime.js";
+import { COMPLETION_STOPPED_REPLY } from "../turn-completion.prompt.js";
 import {
   recordPiTelemetryContent,
   shutdownPiTelemetry,
@@ -305,7 +306,7 @@ describe("Pi OpenTelemetry", () => {
     });
     expect(JSON.stringify(span.attributes)).not.toMatch(/private|fake-fixture-key/);
   });
-  it.each(["provider", "missing final answer"])("marks caught %s run failures", async (failure) => {
+  it.each(["provider", "missing final answer"])("records the outcome of %s", async (failure) => {
     const { output, provider } = setup();
     const server = createServer(async (request, response) => {
       // A local tool can probe any listening loopback port; only model calls are counted.
@@ -348,8 +349,9 @@ describe("Pi OpenTelemetry", () => {
     await once(server, "listening");
     try {
       const runtime = new PiAgentRuntime();
+      let finalText: string | undefined;
       const consume = async () => {
-        for await (const _event of runtime.run({
+        for await (const event of runtime.run({
           ...ids,
           threadId: "thread-fixture",
           prompt: "private prompt",
@@ -373,15 +375,18 @@ describe("Pi OpenTelemetry", () => {
           ],
           executeTool: async () => ({ result: "done" }),
         })) {
-          /* Consume the queue, including its failure. */
+          if (event.type === "done") finalText = event.text;
         }
       };
-      await expect(consume()).rejects.toThrow(
-        failure === "provider" ? "private provider failure" : MISSING_TOOL_FINAL_RESPONSE_ERROR,
-      );
+      if (failure === "provider")
+        await expect(consume()).rejects.toThrow("private provider failure");
+      else {
+        await consume();
+        expect(finalText).toBe(COMPLETION_STOPPED_REPLY);
+      }
       await provider.forceFlush();
       const run = output.getFinishedSpans().find((span) => span.name === "rakazo.agent.run")!;
-      expect(run.status.code).toBe(SpanStatusCode.ERROR);
+      expect(run.status.code === SpanStatusCode.ERROR).toBe(failure === "provider");
       expect(run.events).toEqual([]);
       expect(JSON.stringify(run.attributes)).not.toContain("private");
     } finally {
@@ -430,13 +435,29 @@ describe("Pi OpenTelemetry", () => {
                 },
               ],
             }
-          : { content: "private response" };
+          : {
+              tool_calls: [
+                {
+                  index: 0,
+                  id: "fixture-stop",
+                  type: "function",
+                  function: {
+                    name: "runtime_finish_turn",
+                    arguments: JSON.stringify({
+                      status: "stop",
+                      reply: "private response",
+                      evidence: [],
+                    }),
+                  },
+                },
+              ],
+            };
       response.end(
         `${[
           { id: "fixture", choices: [{ index: 0, delta, finish_reason: null }] },
           {
             id: "fixture",
-            choices: [{ index: 0, delta: {}, finish_reason: calls === 1 ? "tool_calls" : "stop" }],
+            choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }],
             usage: { prompt_tokens: 10, completion_tokens: 2, total_tokens: 12 },
           },
         ]

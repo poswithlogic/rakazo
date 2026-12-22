@@ -33,7 +33,27 @@ it("recovers from an empty truncated completion without replaying a completed to
           }
         : calls === 2
           ? { delta: { role: "assistant" }, finish_reason: null }
-          : { delta: { role: "assistant", content: "Recovered." }, finish_reason: "stop" };
+          : {
+              delta: {
+                role: "assistant",
+                tool_calls: [
+                  {
+                    index: 0,
+                    id: "finish",
+                    type: "function",
+                    function: {
+                      name: "runtime_finish_turn",
+                      arguments: JSON.stringify({
+                        status: "done",
+                        reply: "Recovered.",
+                        evidence: ["effect-once"],
+                      }),
+                    },
+                  },
+                ],
+              },
+              finish_reason: "tool_calls",
+            };
     response.end(
       `data: ${JSON.stringify({ id: "fixture", choices: [{ index: 0, ...choice }] })}\n\ndata: [DONE]\n\n`,
     );
